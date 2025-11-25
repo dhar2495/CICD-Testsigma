@@ -1,0 +1,63 @@
+name: 'Run Testsigma Tests on Push'
+
+on:
+  push:
+    branches:
+      - main
+  # Optional: Allows manual runs from the GitHub UI
+  workflow_dispatch:
+
+jobs:
+  trigger_testsigma_run:
+    # Use the latest Ubuntu runner
+    runs-on: ubuntu-latest
+    
+    steps:
+      # Step 1: Checkout the code
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      # Step 2: Trigger the Testsigma Test Plan via API
+      - name: Trigger Testsigma Run and Check Status
+        # The 'env' block securely loads secrets and passes the Test Plan ID
+        env:
+          API_KEY: ${{ secrets.TESTSIGMA_API_KEY }}
+          TEST_PLAN_ID: ${{ secrets.TESTSIGMA_TEST_PLAN_ID }}
+          # Verify this base URL with your Testsigma cloud instance
+          TESTSIGMA_URL: "https://app.testsigma.com" 
+          
+        run: |
+          echo "Attempting to trigger Test Plan ID: $TEST_PLAN_ID"
+          
+          # 1. Trigger the Test Plan and get the execution ID
+          # The API response contains the Execution ID needed for polling
+          TRIGGER_RESPONSE=$(curl -s -w "\n%{http_code}" -X POST \
+            "$TESTSIGMA_URL/api/v1/test_plans/$TEST_PLAN_ID/run_ci" \
+            -H "Authorization: Bearer $API_KEY" \
+            -H "Content-Type: application/json" \
+            -d '{}')
+
+          HTTP_CODE=$(echo "$TRIGGER_RESPONSE" | tail -n1)
+          RESPONSE_BODY=$(echo "$TRIGGER_RESPONSE" | head -n-1)
+
+          if [ "$HTTP_CODE" != "200" ] && [ "$HTTP_CODE" != "201" ]; then
+            echo "::error::Failed to trigger Testsigma Test Plan (HTTP $HTTP_CODE). Response: $RESPONSE_BODY"
+            exit 1
+          fi
+
+          # Extract the execution ID (requires 'jq' - a JSON processor)
+          # Assuming the response structure contains the execution ID
+          # You may need to install 'jq' or parse the JSON differently
+          EXECUTION_ID=$(echo "$RESPONSE_BODY" | jq -r '.id') 
+
+          if [ -z "$EXECUTION_ID" ]; then
+            echo "::error::Failed to extract Execution ID from response: $RESPONSE_BODY"
+            exit 1
+          fi
+
+          echo "Successfully triggered execution ID: $EXECUTION_ID"
+          echo "Testsigma Execution Report: $TESTSIGMA_URL/ui/test-executions/$EXECUTION_ID"
+          
+          # 2. Add polling logic here if you want the action to WAIT for results:
+          # This requires repeated API calls to check status, which is more complex.
+          # For a basic setup, the above trigger is often sufficient for CI.
